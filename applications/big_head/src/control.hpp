@@ -4,6 +4,7 @@
 #include "protocol.hpp"
 #include "remoter.hpp"
 #include "smc.hpp"
+#include "target_derivative.hpp"
 #include <cstdint>
 
 namespace big_head
@@ -61,6 +62,10 @@ struct control_parameters
     bool auto_aim_default;
     bool auto_shoot_default;
     bool gimbal_only_default;
+    // test
+    bool yaw_test_enabled;
+    float yaw_test_angle_amplitude; // rad/s
+    float yaw_test_frequency_hz;    // Hz
 };
 
 // The runtime validates freshness and adapts sensor axes before calling update().
@@ -105,6 +110,7 @@ struct control_output
     bool aim_rune = false;
     float pitch_reference = 0.0f;
     float yaw_reference = 0.0f;
+    float yaw_speed_reference = 0.0f; // rad/s
     uint16_t bullet_count = 0;
 };
 
@@ -134,7 +140,7 @@ private:
     void reset_gimbal(const control_input& input);
     void reset_remote(const control_input& input);
 
-    const control_parameters config_;
+    control_parameters config_;
     control::pid yaw_position_;
     control::pid yaw_velocity_;
     control::smc yaw_smc_;
@@ -155,7 +161,10 @@ private:
     bool gimbal_only_ = false;
     bool yaw_held_ = false;
     bool pitch_held_ = false;
+    target_derivative yaw_derivative_;
     float yaw_reference_ = 0.0f;
+    float yaw_test_center_ = 0.0f; // rad
+    float yaw_test_phase_ = 0.0f; // rad; continuous during frequency changes
     float pitch_reference_ = 0.0f;
     float keyboard_vx_ = 0.0f;
     float keyboard_vy_ = 0.0f;

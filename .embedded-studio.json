@@ -1,0 +1,183 @@
+{
+  "connection": {
+    "chip": "STM32H723VG",
+    "elf": "build/h723_mc02/embedded_framework.elf",
+    "mode": "attach",
+    "flash": false,
+    "speedKHz": 1000,
+    "protocol": "swd",
+    "probe": "Horco CMSIS-DAP,SN:343420321404"
+  },
+  "plots": {
+    "plot-mwzxwm62": {
+      "linked": true,
+      "layout": {
+        "type": "split",
+        "dir": "row",
+        "sizes": [
+          0.5,
+          0.5
+        ],
+        "children": [
+          {
+            "type": "leaf",
+            "pane": "pmwzxz8id1"
+          },
+          {
+            "type": "leaf",
+            "pane": "pmwzye2hf2"
+          }
+        ]
+      },
+      "panes": {
+        "pmwzxz8id1": {
+          "windowSec": 2.790816472336535,
+          "rate": 1000,
+          "traces": [
+            {
+              "key": "big_head::yaw_debug.reference",
+              "label": "big_head::yaw_debug.reference",
+              "color": "var(--plot-1)",
+              "hidden": false
+            },
+            {
+              "key": "big_head::yaw_debug.feedback",
+              "label": "big_head::yaw_debug.feedback",
+              "color": "var(--plot-2)",
+              "hidden": false
+            }
+          ]
+        },
+        "pmwzye2hf2": {
+          "windowSec": 2.790816472336535,
+          "rate": 1000,
+          "traces": [
+            {
+              "key": "big_head::yaw_debug.current",
+              "label": "big_head::yaw_debug.current",
+              "color": "var(--plot-1)",
+              "hidden": false
+            }
+          ]
+        }
+      }
+    },
+    "plot-mx1g034i": {
+      "linked": true,
+      "layout": {
+        "type": "split",
+        "dir": "column",
+        "sizes": [
+          0.3333333333333333,
+          0.3333333333333333,
+          0.3333333333333333
+        ],
+        "children": [
+          {
+            "type": "leaf",
+            "pane": "pmx1g034j9"
+          },
+          {
+            "type": "leaf",
+            "pane": "pmx1g0av3a"
+          },
+          {
+            "type": "leaf",
+            "pane": "pmx1im26mc"
+          }
+        ]
+      },
+      "panes": {
+        "pmx1g034j9": {
+          "windowSec": 2.790816472336535,
+          "rate": 5000,
+          "traces": [
+            {
+              "key": "big_head::yaw_debug.reference",
+              "label": "big_head::yaw_debug.reference",
+              "color": "var(--plot-1)",
+              "hidden": false
+            },
+            {
+              "key": "big_head::yaw_debug.feedback",
+              "label": "big_head::yaw_debug.feedback",
+              "color": "var(--plot-2)",
+              "hidden": false
+            }
+          ]
+        },
+        "pmx1g0av3a": {
+          "windowSec": 2.790816472336535,
+          "rate": 5000,
+          "traces": [
+            {
+              "key": "big_head::yaw_debug.speed_reference",
+              "label": "big_head::yaw_debug.speed_reference",
+              "color": "var(--plot-1)",
+              "hidden": false
+            },
+            {
+              "key": "big_head::yaw_debug.speed_feedback",
+              "label": "big_head::yaw_debug.speed_feedback",
+              "color": "var(--plot-2)",
+              "hidden": false
+            }
+          ]
+        },
+        "pmx1im26mc": {
+          "windowSec": 2.790816472336535,
+          "rate": 5000,
+          "traces": [
+            {
+              "key": "big_head::yaw_debug.current",
+              "label": "big_head::yaw_debug.current",
+              "color": "var(--plot-1)",
+              "hidden": false
+            }
+          ]
+        }
+      }
+    }
+  },
+  "watch": {
+    "groups": [
+      {
+        "id": "gmwzxazer1",
+        "name": "监视",
+        "enabled": true,
+        "collapsed": false,
+        "items": [
+          {
+            "key": "big_head::yaw_debug.lower_valid",
+            "enabled": true
+          },
+          {
+            "key": "big_head::config::yaw_position_pid",
+            "enabled": true
+          },
+          {
+            "key": "big_head::config::yaw_velocity_pid",
+            "enabled": true
+          },
+          {
+            "key": "big_head::config::yaw_feedforward",
+            "enabled": true
+          },
+          {
+            "key": "big_head::config::yaw_feedback_prediction_s",
+            "enabled": true
+          },
+          {
+            "key": "big_head::config::yaw_test_frequency_hz",
+            "enabled": true
+          },
+          {
+            "key": "big_head::config::yaw_velocity_pid[2]",
+            "enabled": true
+          }
+        ]
+      }
+    ],
+    "active": "gmwzxazer1"
+  }
+}

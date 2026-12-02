@@ -1,4 +1,5 @@
 #include "control.hpp"
+#include "big_head_config.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -34,6 +35,9 @@ volatile float debug_yaw_smc_velocity_error = 0.0f;
 volatile float debug_yaw_smc_target_rate = 0.0f;
 volatile float debug_yaw_smc_output = 0.0f;
 
+volatile float debug_yaw_target_speed = 0.0f;   // rad/s
+volatile float debug_yaw_original_angle = 0.0f; // rad
+
 namespace
 {
 constexpr float pi = 3.14159265358979323846f;
@@ -63,6 +67,7 @@ float slew(float current, float target, float step)
     return current + std::clamp(target - current, -step, step);
 }
 
+// 前馈
 float feedforward(float velocity, float acceleration, const float parameters[4])
 {
     return (parameters[1] * acceleration + parameters[2] * velocity) * parameters[3];
@@ -93,8 +98,7 @@ control::smc_config yaw_smc_config()
 bool same_yaw_smc_config(const control::smc_config& left, const control::smc_config& right)
 {
     return left.inertia == right.inertia && left.reaching_gain == right.reaching_gain &&
-           left.surface_gain == right.surface_gain &&
-           left.switching_gain == right.switching_gain &&
+           left.surface_gain == right.surface_gain && left.switching_gain == right.switching_gain &&
            left.boundary_layer == right.boundary_layer &&
            left.saturation_limit == right.saturation_limit &&
            left.output_limit == right.output_limit &&
@@ -124,7 +128,8 @@ controller::controller(const control_parameters& parameters)
 {
 }
 
-float controller::scalar_filter::update(float sample, const float parameters[2])//改成一阶kalman，不要这么写
+float controller::scalar_filter::update(float sample,
+    const float parameters[2]) // 改成一阶kalman，不要这么写
 {
     const float predicted_covariance = covariance + parameters[0];
     const float gain = predicted_covariance / (predicted_covariance + parameters[1]);
@@ -143,6 +148,9 @@ void controller::reset_gimbal(const control_input& input)
 {
     const bool valid = finite_attitude(input);
     yaw_reference_ = valid ? input.total_yaw : 0.0f;
+    yaw_test_center_ = yaw_reference_;
+    yaw_test_phase_ = 0.0f;
+    yaw_derivative_.reset(yaw_reference_);
     pitch_reference_ = valid ? input.pitch : 0.0f;
     yaw_position_.reset_state(yaw_reference_, yaw_reference_);
     yaw_velocity_.reset_state(0.0f, valid ? input.gyro_yaw : 0.0f);
@@ -180,6 +188,17 @@ void controller::reset_remote(const control_input& input)
 
 control_output controller::update(const control_input& input)
 {
+    yaw_position_.tune(config::yaw_position_pid[0], config::yaw_position_pid[1],
+        config::yaw_position_pid[2]);
+
+    yaw_velocity_.tune(config::yaw_velocity_pid[0], config::yaw_velocity_pid[1],
+        config::yaw_velocity_pid[2]);
+
+    for (std::size_t i = 0; i < 4; ++i)
+    {
+        config_.yaw_feedforward[i] = config::yaw_feedforward[i];
+    }
+
     control_output output{};
     output.bullet_count = bullet_count_;
     if (!input.remote_valid || input.source == remote_source::none || input.source != source_)
@@ -474,15 +493,66 @@ control_output controller::update(const control_input& input)
         pitch_position_.mode = measured_derivative;
         yaw_position_.max_out = config_.yaw_position_pid[3];
         pitch_position_.max_out = config_.pitch_position_pid[3];
+        // The test only generates position; all manual targets use the same derivative.
+        if (config_.yaw_test_enabled)
+        {
+            const float frequency_hz = config::yaw_test_frequency_hz;
+            if (finite(frequency_hz) && frequency_hz >= 0.0f)
+            {
+                // Keep position continuous when the debugger changes frequency.
+                yaw_test_phase_ =
+                    wrap_angle(yaw_test_phase_ + 2.0f * pi * frequency_hz * control_period_s);
+            }
+            yaw_reference_ = config_.yaw_test_angle_amplitude * std::sin(yaw_test_phase_);
+        }
+        // Do not differentiate mode changes, intentional half-turn steps or unavailable yaw.
+        if (mode_changed || turn || !yaw_ready)
+        {
+            yaw_derivative_.reset(yaw_reference_);
+        }
+        else
+        {
+            yaw_derivative_.update(yaw_reference_, control_period_s);
+        }
+        debug_yaw_target_speed = yaw_derivative_.velocity;
+        yaw_effort_ff = feedforward(yaw_derivative_.velocity, yaw_derivative_.acceleration,
+            config_.yaw_feedforward);
+        float prediction_s = config::yaw_feedback_prediction_s;
+        if (!finite(prediction_s) || prediction_s < 0.0f)
+        {
+            prediction_s = 0.0f;
+        }
+        // Extrapolate measured yaw; keep the original target and debug feedback unchanged.
+        const float predicted_feedback = input.total_yaw + input.gyro_yaw * prediction_s;
+        if (mode_changed)
+        {
+            yaw_position_.reset_state(yaw_reference_, predicted_feedback);
+        }
         yaw_position_.ref = yaw_reference_;
-        yaw_position_.fdb = input.total_yaw;
+        yaw_position_.fdb = predicted_feedback;
         yaw_position_.update();
         pitch_position_.ref = pitch_reference_;
         pitch_position_.fdb = input.pitch;
         pitch_position_.update();
         yaw_speed_reference = yaw_position_.result;
+        if (config_.yaw_test_enabled)
+        {
+            // Only independent position targets use this velocity feedforward.
+            // The joystick target currently depends on measured yaw.
+            yaw_speed_reference = yaw_position_.result;
+            // std::clamp(yaw_position_.result +
+            //                yaw_derivative_.velocity * config::yaw_speed_feedforward_gain,
+            //     -config_.yaw_position_pid[3], config_.yaw_position_pid[3]);
+        }
         pitch_speed_reference = pitch_position_.result;
     }
+
+    // Bypass the yaw angle loop and test a constant target velocity.
+    // if (config_.yaw_test_enabled && mode_ == gimbal_mode::manual)
+    // {
+    //     yaw_reference = config_.yaw_test_angle_amplitude;
+    //     yaw_effort_ff = 0.0f;
+    // }
 
     if (mode_changed)
     {
@@ -501,8 +571,8 @@ control_output controller::update(const control_input& input)
     {
         (void)yaw_smc_.configure(next_yaw_smc);
     }
-    const float yaw_feedback = yaw_smc_.update_position(
-        yaw_reference_, input.total_yaw, input.gyro_yaw, control_period_s);
+    const float yaw_feedback =
+        yaw_smc_.update_position(yaw_reference_, input.total_yaw, input.gyro_yaw, control_period_s);
     publish_yaw_smc_debug(yaw_smc_);
     const float yaw_effort = -(yaw_feedback + yaw_effort_ff);
 #else
@@ -540,6 +610,7 @@ control_output controller::update(const control_input& input)
     }
     output.pitch_current = static_cast<int16_t>(
         std::clamp(pitch_effort, -config_.pitch_current_limit, config_.pitch_current_limit));
+    output.yaw_speed_reference = yaw_speed_reference;
     output.mode = mode_;
     output.yaw_reference = yaw_reference_;
     output.pitch_reference = pitch_reference_;

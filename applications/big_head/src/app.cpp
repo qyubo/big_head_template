@@ -5,6 +5,7 @@
 #include "attitude.hpp"
 #include "bsp_dwt.hpp"
 #include "bsp_usb.hpp"
+#include "fdcan.h"
 #include "dji_manager.hpp"
 #include "gm6020.hpp"
 #include "m3508.hpp"
@@ -61,6 +62,10 @@ struct diagnostics
     uint32_t lower_tx_failures = 0;
     uint32_t motor_restarts = 0;
     uint32_t lower_restarts = 0;
+    // Preserve FDCAN2 fault evidence before restart clears the HAL state.
+    uint32_t lower_error_mask = 0;
+    uint32_t lower_last_psr = 0;
+    uint32_t lower_last_ecr = 0;
     uint32_t usb_tx_failures = 0;
     uint32_t usb_partial_writes = 0;
     uint32_t pitch_saturations = 0;
@@ -73,8 +78,11 @@ struct yaw_debug_state
 {
     float reference = 0.0f;
     float feedback = 0.0f;
+    float speed_reference = 0.0f; // rad/s
+    float speed_feedback = 0.0f;  // rad/s
     int16_t current = 0;
     uint32_t sequence = 0;
+    bool lower_valid = false; //
 };
 
 yaw_debug_state yaw_debug;
@@ -135,7 +143,7 @@ memory::buffer<64> vt03_dma RAM_D1_BSS;
 bsp::usart::line_config vt03_line()
 {
     auto line = user_config::vt03_line;
-    line.baud_rate = cfg::vt03_baud_rate;//这里转了一下从默认的115200到921600
+    line.baud_rate = cfg::vt03_baud_rate; // 这里转了一下从默认的115200到921600
     return line;
 }
 
@@ -202,8 +210,7 @@ float low_pass_velocity(float input, bool online, float b, velocity_filter& stat
     return state.output;
 }
 
-smc_debug_values read_smc_debug(
-    const control::smc& instance, int16_t current_feedback, bool online)
+smc_debug_values read_smc_debug(const control::smc& instance, int16_t current_feedback, bool online)
 {
     smc_debug_values result;
     result.current_feedback = online ? static_cast<float>(current_feedback) : 0.0f;
@@ -229,8 +236,8 @@ smc_debug_values read_smc_debug(
     }
     else
     {
-        saturation = std::clamp(state.surface / config.boundary_layer,
-            -config.saturation_limit, config.saturation_limit);
+        saturation = std::clamp(state.surface / config.boundary_layer, -config.saturation_limit,
+            config.saturation_limit);
     }
 
     result.surface = state.surface;
@@ -264,9 +271,9 @@ control::smc friction_right_smc;
 #else
 void configure_friction_motor(motor::dji::m3508& instance)
 {
-    instance.speed_pid = control::pid(cfg::friction_velocity_pid[0],
-        cfg::friction_velocity_pid[1], cfg::friction_velocity_pid[2],
-        cfg::friction_velocity_pid[3], cfg::friction_velocity_pid[4]);
+    instance.speed_pid = control::pid(cfg::friction_velocity_pid[0], cfg::friction_velocity_pid[1],
+        cfg::friction_velocity_pid[2], cfg::friction_velocity_pid[3],
+        cfg::friction_velocity_pid[4]);
 }
 #endif
 
@@ -286,7 +293,7 @@ control_parameters control_settings()
     std::copy_n(cfg::pitch_feedforward, 4, result.pitch_feedforward);
     std::copy_n(cfg::manual_yaw_filter, 2, result.manual_yaw_filter);
     std::copy_n(cfg::manual_pitch_filter, 2, result.manual_pitch_filter);
-    std::copy_n(cfg::vision_filter, 2, result.vision_filter);//气死爸爸了，manual pitch的参数不对
+    std::copy_n(cfg::vision_filter, 2, result.vision_filter); // 气死爸爸了，manual pitch的参数不对
     result.yaw_current_limit = cfg::yaw_current_limit;
     result.pitch_current_limit = cfg::pitch_current_limit;
     result.pitch_current_scale = cfg::pitch_current_scale;
@@ -305,15 +312,19 @@ control_parameters control_settings()
     result.friction_ready_ratio = cfg::friction_ready_ratio;
     result.friction_drop = cfg::friction_drop;
     result.heat_fraction = cfg::heat_fraction;
-    result.fire_angle_tolerance = cfg::fire_angle_tolerance;//开火区间
+    result.fire_angle_tolerance = cfg::fire_angle_tolerance; // 开火区间
     result.trigger_low = cfg::trigger_low;
     result.trigger_high = cfg::trigger_high;
-    result.trigger_continuous = cfg::trigger_continuous;//trgger_spd
+    result.trigger_continuous = cfg::trigger_continuous; // trgger_spd
     result.trigger_reverse = cfg::trigger_reverse;
     result.auto_fire_timeout_ms = cfg::auto_fire_timeout_ms;
     result.auto_aim_default = cfg::auto_aim_default;
     result.auto_shoot_default = cfg::auto_shoot_default;
     result.gimbal_only_default = cfg::gimbal_only_default;
+    // test
+    result.yaw_test_enabled = cfg::yaw_test_enabled;
+    result.yaw_test_angle_amplitude = cfg::yaw_test_angle_amplitude;
+    result.yaw_test_frequency_hz = cfg::yaw_test_frequency_hz;
     return result;
 }
 
@@ -485,6 +496,15 @@ bool recover_can(can_bus& bus, bool motor, uint32_t now)
     }
     if (error || !bus.ready)
     {
+        if (error && !motor && bus.resource.instance == bsp::can::handle::fdcan2)
+        {
+            const auto mask = __get_PRIMASK();
+            __disable_irq();
+            diagnostic.lower_error_mask |= hfdcan2.ErrorCode;
+            diagnostic.lower_last_psr = hfdcan2.Instance->PSR;
+            diagnostic.lower_last_ecr = hfdcan2.Instance->ECR;
+            __set_PRIMASK(mask);
+        }
         const bool first_fault = bus.ready;
         bus.ready = false;
         const auto mask = __get_PRIMASK();
@@ -527,7 +547,7 @@ vision_telemetry make_telemetry(const imu::attitude::state& attitude, const cont
     vision_telemetry result;
     result.detect_color = !input.lower.color;
     result.mode = 1;
-    result.yaw = input.total_yaw * 180.0f / math::pi;//usb发出去的，所以角度
+    result.yaw = input.total_yaw * 180.0f / math::pi; // usb发出去的，所以角度
     result.pitch = input.pitch * 180.0f / math::pi;
     result.gyro_pitch = input.gyro_pitch;
     result.gyro_yaw = input.gyro_yaw;
@@ -656,14 +676,13 @@ void control_entry(ULONG)
             input.gyro_yaw = (std::sin(attitude.roll) * attitude.gyro.y +
                                  std::cos(attitude.roll) * attitude.gyro.z) /
                              cos_pitch;
-            input.gyro_pitch =
-                attitude.gyro.x + std::sin(attitude.pitch) * input.gyro_yaw;
+            input.gyro_pitch = attitude.gyro.x + std::sin(attitude.pitch) * input.gyro_yaw;
         }
         input.imu_valid = attitude.online && attitude.stage == imu::attitude::phase::running &&
                           uint32_t(now - attitude.received_ms) < cfg::imu_timeout_ms &&
                           std::isfinite(attitude.roll) && std::isfinite(attitude.pitch) &&
                           std::isfinite(attitude.yaw) && std::isfinite(attitude.total_yaw) &&
-                          std::isfinite(attitude.gyro.x) && std::isfinite(attitude.gyro.z);
+                          std::isfinite(attitude.gyro.x) && std::isfinite(attitude.gyro.z) &&
                           euler_rate_valid && std::isfinite(input.gyro_pitch) &&
                           std::isfinite(input.gyro_yaw);
         input.vision = vision.data;
@@ -673,19 +692,19 @@ void control_entry(ULONG)
             lower_bus.ready && !lower_recovering && fresh(lower, now, cfg::lower_timeout_ms);
         input.friction_left_speed = friction_left.fdb.velocity;
         input.friction_right_speed = friction_right.fdb.velocity;
-        input.friction_left_online =
-            motor_bus.ready && !motor_recovering &&
-            fresh(motor_received[0], now, cfg::motor_timeout_ms);
-        input.friction_right_online =
-            motor_bus.ready && !motor_recovering &&
-            fresh(motor_received[1], now, cfg::motor_timeout_ms);
-        input.pitch_online =
-            motor_bus.ready && !motor_recovering &&
-            fresh(motor_received[2], now, cfg::motor_timeout_ms);
+        input.friction_left_online = motor_bus.ready && !motor_recovering &&
+                                     fresh(motor_received[0], now, cfg::motor_timeout_ms);
+        input.friction_right_online = motor_bus.ready && !motor_recovering &&
+                                      fresh(motor_received[1], now, cfg::motor_timeout_ms);
+        input.pitch_online = motor_bus.ready && !motor_recovering &&
+                             fresh(motor_received[2], now, cfg::motor_timeout_ms);
         const auto output = control.update(input);
         yaw_debug.reference = output.yaw_reference;
         yaw_debug.feedback = input.total_yaw;
         yaw_debug.current = output.lower.yaw_cur;
+        yaw_debug.lower_valid = input.lower_valid; //
+        yaw_debug.speed_reference = output.yaw_speed_reference;
+        yaw_debug.speed_feedback = input.gyro_yaw;
         ++yaw_debug.sequence;
 
         pitch.motor_mode =
@@ -696,10 +715,11 @@ void control_entry(ULONG)
             ++diagnostic.pitch_saturations;
         }
 #ifdef smc_test_on_friction
-        //debug：fric_vel_raw, firc_vel_filtered, surface, err, 等效控制项，等效切换项，最终控制输出，实际电机电流
-        // debug_fricl_vel, debug_fricl_vel_filtered, debug_fricl_surface, debug_fricl_err,
-        // debug_fricl_equivalent_output, debug_fricl_switching_output,
-        // debug_fricl_smc_output, debug_fricl_current_feedback
+        // debug：fric_vel_raw, firc_vel_filtered, surface, err,
+        // 等效控制项，等效切换项，最终控制输出，实际电机电流
+        //  debug_fricl_vel, debug_fricl_vel_filtered, debug_fricl_surface, debug_fricl_err,
+        //  debug_fricl_equivalent_output, debug_fricl_switching_output,
+        //  debug_fricl_smc_output, debug_fricl_current_feedback
         const float next_cutoff_hz = debug_fric_cutoff_hz;
         if (next_cutoff_hz != filter_cutoff_hz && std::isfinite(next_cutoff_hz) &&
             next_cutoff_hz > 0.0f && next_cutoff_hz < 0.5f / filter_dt)
@@ -741,10 +761,10 @@ void control_entry(ULONG)
         if (output.friction_enabled)
         {
             constexpr float dt = cfg::control_period_ms * 0.001f;
-            const float left_current = friction_left_smc.update_velocity(
-                output.friction_left_speed, left_velocity, dt);
-            const float right_current = friction_right_smc.update_velocity(
-                output.friction_right_speed, right_velocity, dt);
+            const float left_current =
+                friction_left_smc.update_velocity(output.friction_left_speed, left_velocity, dt);
+            const float right_current =
+                friction_right_smc.update_velocity(output.friction_right_speed, right_velocity, dt);
 
             if (friction_left_smc.state().valid && friction_right_smc.state().valid)
             {
@@ -825,7 +845,7 @@ void control_entry(ULONG)
                         ui.size()) != status::ok)
                 {
                     ++diagnostic.lower_tx_failures;
-                }//
+                } //
             }
             else
             {
@@ -900,8 +920,7 @@ extern "C" void app_start()
     using namespace big_head;
 #ifdef smc_test_on_friction
     const auto smc_config = friction_smc_config();
-    if (!friction_left_smc.configure(smc_config) ||
-        !friction_right_smc.configure(smc_config))
+    if (!friction_left_smc.configure(smc_config) || !friction_right_smc.configure(smc_config))
     {
         Error_Handler();
         return;

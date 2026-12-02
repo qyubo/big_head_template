@@ -7,10 +7,16 @@
 namespace big_head::config
 {
 inline constexpr bool big_head_enabled = true;
-inline constexpr bsp::can::config motor_can{
-    bsp::can::handle::fdcan1, bsp::can::id_type::standard};
-inline constexpr bsp::can::config lower_can{
-    bsp::can::handle::fdcan2, bsp::can::id_type::standard};
+// Yaw velocity-loop test. Disabled during normal operation.
+inline constexpr bool yaw_test_enabled = true;
+inline constexpr float yaw_test_angle_amplitude = 0.06f; // rad
+inline volatile float yaw_test_frequency_hz = 6.0f;      // Hz
+// Dimensionless velocity feedforward gain for independent test position targets.
+inline volatile float yaw_speed_feedforward_gain = 1.0f;
+// Feedback age in seconds for manual/test yaw position prediction; 0 disables it.
+inline volatile float yaw_feedback_prediction_s = 0.0f;
+inline constexpr bsp::can::config motor_can{bsp::can::handle::fdcan1, bsp::can::id_type::standard};
+inline constexpr bsp::can::config lower_can{bsp::can::handle::fdcan2, bsp::can::id_type::standard};
 
 inline constexpr std::uint32_t control_period_ms = 1;
 inline constexpr std::uint32_t control_priority = 4;
@@ -32,12 +38,16 @@ inline constexpr std::uint16_t friction_left_id = 0x201;
 inline constexpr std::uint16_t friction_right_id = 0x202;
 
 // PID tuples: kp, ki, kd, max_out, max_iout; tuned at control_period_ms = 1.
-inline constexpr float yaw_position_pid[5]{140.0f, 0.0f, 3000.0f, 500.0f, 10.0f};
-inline constexpr float yaw_velocity_pid[5]{4000.0f, 0.0f, 10000.0f, 25000.0f, 100.0f};
+// inline constexpr float yaw_position_pid[5]{140.0f, 0.0f, 3000.0f, 500.0f, 10.0f};
+inline float yaw_position_pid[5]{62.0f, 0.0f, 0.0f, 500.0f, 10.0f};
+// inline constexpr float yaw_position_pid[5]{50.0f, 0.0f, 0.0f, 500.0f, 10.0f};
+inline float yaw_velocity_pid[5]{15000.0f, 0.0f, 0.0f, 25000.0f, 500.0f}; // 2000,7000 no
+// 4000.0f, 0.0f, 10000.0f, 25000.0f, 100.0f
 // inline constexpr float pitch_position_pid[5]{80.0f, 0.0f, 800.0f, 500.0f, 50.0f};
 // inline constexpr float pitch_velocity_pid[5]{200.0f, 0.0f, 0.0f, 500.0f, 50.0f};
 inline constexpr float pitch_position_pid[5]{120.0f, 0.0f, 800.0f, 500.0f, 50.0f};
-inline constexpr float pitch_velocity_pid[5]{400.0f, 0.0f, 0.0f, 500.0f, 50.0f};
+// inline constexpr float pitch_velocity_pid[5]{4000.0f, 0.0f, 0.0f, 500.0f, 50.0f};
+inline constexpr float pitch_velocity_pid[5]{0.0f, 0.0f, 0.0f, 500.0f, 50.0f};
 inline constexpr float friction_velocity_pid[5]{100.0f, 0.0f, 0.0f, 15000.0f, 3.0f};
 
 inline constexpr float yaw_current_limit = 25000.0f;
@@ -64,12 +74,13 @@ inline constexpr std::int8_t trigger_low = 4;
 inline constexpr std::int8_t trigger_high = 8;
 inline constexpr std::int8_t trigger_continuous = 16;
 inline constexpr std::int8_t trigger_reverse = -8;
-inline constexpr bool auto_aim_default = true;
+inline constexpr bool auto_aim_default = false;
 inline constexpr bool auto_shoot_default = true;
 inline constexpr bool gimbal_only_default = true;
 
 // Feedforward tuples: prediction seconds, inertia, damping, command/torque scale.
-inline constexpr float yaw_feedforward[4]{0.009f, 0.02f, 0.6151134f, 1.35f};
+// inline constexpr float yaw_feedforward[4]{0.009f, 0.02f, 0.6151134f, 1.35f};
+inline volatile float yaw_feedforward[4]{0.00f, 0.04f, 0.8f, 5000.0f};
 inline constexpr float pitch_feedforward[4]{0.0f, 0.02f, 0.6151134f, 1.35f};
 
 // Scalar Kalman filters: process noise Q, measurement noise R.
